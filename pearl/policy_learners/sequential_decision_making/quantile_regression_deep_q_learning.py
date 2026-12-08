@@ -161,6 +161,7 @@ class QuantileRegressionDeepQLearning(QuantileRegressionDeepTDLearning):
 
         differences: List[str] = []
 
+        # pyrefly: ignore [string-as-iterable]
         differences.extend(super().compare(other))
 
         if not isinstance(other, QuantileRegressionDeepQLearning):

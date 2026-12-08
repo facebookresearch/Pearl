@@ -295,6 +295,7 @@ class SoftActorCritic(ActorCriticBase):
 
         differences: List[str] = []
 
+        # pyrefly: ignore [string-as-iterable]
         differences.extend(super().compare(other))
 
         if not isinstance(other, SoftActorCritic):
