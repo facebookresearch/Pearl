@@ -158,7 +158,9 @@ class NeuralLinearBandit(ContextualBanditBase):
         if self._state_features_only:
             input_features = batch.state
         else:
-            input_features = torch.cat([batch.state, batch.action], dim=1)
+            input_features = torch.cat(
+                [batch.state, torch.flatten(batch.action, start_dim=1)], dim=1
+            )
 
         # forward pass
         model_ret = self.model.forward_with_intermediate_values(input_features)
