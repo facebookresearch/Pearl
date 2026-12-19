@@ -15,7 +15,9 @@ import torch.testing as tt
 from pearl.action_representation_modules.one_hot_action_representation_module import (
     OneHotActionTensorRepresentationModule,
 )
+from pearl.api.action_result import ActionResult
 from pearl.neural_networks.contextual_bandit.linear_regression import LinearRegression
+from pearl.pearl_agent import PearlAgent
 from pearl.policy_learners.contextual_bandits.linear_bandit import LinearBandit
 from pearl.policy_learners.exploration_modules.contextual_bandits.thompson_sampling_exploration import (  # noqa: E501
     ThompsonSamplingExplorationLinear,
@@ -23,6 +25,7 @@ from pearl.policy_learners.exploration_modules.contextual_bandits.thompson_sampl
 from pearl.policy_learners.exploration_modules.contextual_bandits.ucb_exploration import (
     UCBExploration,
 )
+from pearl.replay_buffers.basic_replay_buffer import BasicReplayBuffer
 from pearl.replay_buffers.transition import TransitionBatch
 from pearl.utils.instantiations.spaces.discrete_action import DiscreteActionSpace
 
@@ -436,3 +439,89 @@ class TestLinearBandits(unittest.TestCase):
             f"{agreement_percentage:.2f}% of actions"
         )
         self.assertGreaterEqual(agreement_percentage, 99.0, error_msg)
+
+    def test_learn_batch_with_2d_and_3d_actions(self) -> None:
+        learner_2d = LinearBandit(
+            feature_dim=4,
+            exploration_module=UCBExploration(alpha=0.0),
+            l2_reg_lambda=1e-8,
+        )
+        learner_3d = LinearBandit(
+            feature_dim=4,
+            exploration_module=UCBExploration(alpha=0.0),
+            l2_reg_lambda=1e-8,
+        )
+        batch_3d = TransitionBatch(
+            state=self.batch.state,
+            action=self.batch.action.unsqueeze(1),  # [B, 1, 2]
+            reward=self.batch.reward,
+            weight=self.batch.weight,
+        )
+        learner_2d.learn_batch(self.batch)
+        learner_3d.learn_batch(batch_3d)
+        tt.assert_close(learner_2d.model.coefs, learner_3d.model.coefs)
+
+        # Ensure [B, 1] 2D actions are preserved and match [B, 1, 1] 3D actions
+        single_dim_2d = LinearBandit(
+            feature_dim=2,
+            exploration_module=UCBExploration(alpha=1.0),
+            l2_reg_lambda=1e-2,
+        )
+        single_dim_3d = LinearBandit(
+            feature_dim=2,
+            exploration_module=UCBExploration(alpha=1.0),
+            l2_reg_lambda=1e-2,
+        )
+        state_1d_feat = torch.tensor([[1.0], [0.0], [1.0]])
+        action_2d_single = torch.tensor([[0.0], [1.0], [0.0]])
+        reward = torch.tensor([[1.0], [4.0], [1.0]])
+        weight = torch.ones_like(reward)
+        single_dim_2d.learn_batch(
+            TransitionBatch(
+                state=state_1d_feat,
+                action=action_2d_single,
+                reward=reward,
+                weight=weight,
+            )
+        )
+        single_dim_3d.learn_batch(
+            TransitionBatch(
+                state=state_1d_feat,
+                action=action_2d_single.unsqueeze(1),
+                reward=reward,
+                weight=weight,
+            )
+        )
+        tt.assert_close(single_dim_2d.model.coefs, single_dim_3d.model.coefs)
+
+        # End-to-end online PearlAgent loop producing [B, 1, num_actions] one-hot actions
+        num_actions = 10
+        state_dim = 16
+        action_space = DiscreteActionSpace(
+            [torch.tensor([i]) for i in range(num_actions)]
+        )
+        agent = PearlAgent(
+            policy_learner=LinearBandit(
+                feature_dim=state_dim + num_actions,
+                action_representation_module=OneHotActionTensorRepresentationModule(
+                    max_number_actions=num_actions
+                ),
+                exploration_module=UCBExploration(alpha=1.0),
+                training_rounds=2,
+            ),
+            replay_buffer=BasicReplayBuffer(100),
+            device_id=-1,
+        )
+        obs = torch.randn(state_dim)
+        agent.reset(obs, action_space)
+        agent.act()
+        agent.observe(
+            ActionResult(
+                observation=obs,
+                reward=1.0,
+                terminated=True,
+                truncated=False,
+            )
+        )
+        report = agent.learn()
+        self.assertIn("prediction", report)

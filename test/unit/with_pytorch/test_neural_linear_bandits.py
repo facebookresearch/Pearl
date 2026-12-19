@@ -10,14 +10,20 @@ import unittest
 
 import torch
 import torch.testing as tt
+from pearl.action_representation_modules.one_hot_action_representation_module import (
+    OneHotActionTensorRepresentationModule,
+)
+from pearl.api.action_result import ActionResult
 from pearl.neural_networks.common.residual_wrapper import ResidualWrapper
 from pearl.neural_networks.common.utils import LossType
+from pearl.pearl_agent import PearlAgent
 from pearl.policy_learners.contextual_bandits.neural_linear_bandit import (
     NeuralLinearBandit,
 )
 from pearl.policy_learners.exploration_modules.contextual_bandits.ucb_exploration import (
     UCBExploration,
 )
+from pearl.replay_buffers.basic_replay_buffer import BasicReplayBuffer
 from pearl.replay_buffers.transition import TransitionBatch
 from pearl.utils.instantiations.spaces.discrete_action import DiscreteActionSpace
 
@@ -242,3 +248,54 @@ class TestNeuralLinearBandits(unittest.TestCase):
             #  `Union[bool, float, int]`.
             num_reps * torch.sum(batch.reward * weight).item(),
         )
+
+    def test_learn_with_2d_and_3d_actions(self) -> None:
+        state_dim = 16
+        num_actions = 10
+        action_space = DiscreteActionSpace(
+            [torch.tensor([i]) for i in range(num_actions)]
+        )
+        agent = PearlAgent(
+            policy_learner=NeuralLinearBandit(
+                feature_dim=state_dim + num_actions,
+                hidden_dims=[16, 8],
+                state_features_only=False,
+                training_rounds=2,
+                learning_rate=0.01,
+                action_representation_module=OneHotActionTensorRepresentationModule(
+                    max_number_actions=num_actions
+                ),
+                exploration_module=UCBExploration(alpha=1.0),
+            ),
+            replay_buffer=BasicReplayBuffer(100),
+            device_id=-1,
+        )
+        obs = torch.randn(state_dim)
+        agent.reset(obs, action_space)
+        agent.act()
+        agent.observe(
+            ActionResult(
+                observation=obs,
+                reward=1.0,
+                terminated=True,
+                truncated=False,
+            )
+        )
+        report = agent.learn()
+        self.assertIn("loss", report)
+
+        # Also verify 2D [B, 1] action tensors remain supported when state_features_only=False
+        learner_single_action_dim = NeuralLinearBandit(
+            feature_dim=state_dim + 1,
+            hidden_dims=[16, 8],
+            state_features_only=False,
+            exploration_module=UCBExploration(alpha=0.1),
+        )
+        batch_2d_single = TransitionBatch(
+            state=torch.randn(4, state_dim),
+            action=torch.ones(4, 1),
+            reward=torch.ones(4, 1),
+            weight=torch.ones(4, 1),
+        )
+        ret = learner_single_action_dim.learn_batch(batch_2d_single)
+        self.assertIn("loss", ret)
