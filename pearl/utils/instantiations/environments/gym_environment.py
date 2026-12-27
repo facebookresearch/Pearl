@@ -134,7 +134,10 @@ class GymEnvironment(Environment):
             # Older Gym versions use 'done' as opposed to 'terminated' and 'truncated'
             observation, reward, done, info = gym_action_result
             if done:
-                truncated = info["TimeLimit.truncated"]
+                # Older Gym environments are not required to include the
+                # TimeLimit marker in their info dictionary.  A terminal
+                # transition without that marker is a normal termination.
+                truncated = info.get("TimeLimit.truncated", False)
                 terminated = not truncated
             else:
                 truncated = False
