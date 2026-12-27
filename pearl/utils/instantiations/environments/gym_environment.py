@@ -6,9 +6,9 @@
 #
 
 
+import inspect
 import logging
-from collections.abc import Iterable
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import Any
 
 import numpy as np
 from pearl.api.action import Action
@@ -105,16 +105,31 @@ class GymEnvironment(Environment):
         self._action_space.gym_space.seed(seed)
         # pyrefly: ignore [missing-attribute]
         self.env.action_space.seed(seed)
-        reset_result = self.env.reset()
-        # pyrefly: ignore [bad-index]
-        if isinstance(reset_result, Iterable) and isinstance(reset_result[1], dict):
-            # newer Gym versions return an info dict.
+        # Gymnasium accepts ``seed`` while legacy Gym does not. Inspecting the
+        # bound method avoids calling reset twice when detecting the API
+        # version, which would otherwise advance environment state and random
+        # number generators unexpectedly.
+        reset_parameters = inspect.signature(self.env.reset).parameters
+        accepts_seed = "seed" in reset_parameters or any(
+            parameter.kind == inspect.Parameter.VAR_KEYWORD
+            for parameter in reset_parameters.values()
+        )
+        if accepts_seed:
             # pyrefly: ignore [unexpected-keyword]
-            observation, info = self.env.reset(seed=seed)
+            reset_result = self.env.reset(seed=seed)
         else:
-            # TODO: Deprecate this part at some point and only support new
-            # version of Gymnasium?
-            observation = list(reset_result.values())[0]  # pyre-ignore
+            reset_result = self.env.reset()
+
+        if (
+            isinstance(reset_result, tuple)
+            and len(reset_result) == 2
+            and isinstance(reset_result[1], dict)
+        ):
+            # Newer Gym versions return (observation, info).
+            observation = reset_result[0]
+        else:
+            # Legacy Gym versions return the observation directly.
+            observation = reset_result
         if isinstance(observation, np.ndarray) and observation.dtype == np.float64:
             observation = observation.astype(np.float32)
         return observation, self.action_space
